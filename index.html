@@ -323,7 +323,9 @@
       }
 
       /* Music toggle: fixed pill at the bottom-right corner, maroon and
-         gold on ivory to match the card. Playback starts only on tap. */
+         gold on ivory to match the card. Playback starts with the page
+         (or on the first interaction if the browser blocks autoplay);
+         the pill turns it off and back on. */
       .music-btn {
         position: fixed;
         right: 1rem;
@@ -479,6 +481,8 @@
         audio.volume = 0;
         var playing = false;
         var fadeTimer = null;
+        var awaitingGesture = false;
+        var GESTURE_EVENTS = ["pointerdown", "touchstart", "click", "keydown"];
 
         function fadeVolume(target, duration, onDone) {
           if (fadeTimer) {
@@ -508,23 +512,73 @@
           btn.setAttribute("aria-label", on ? "Pause background music" : "Play background music");
         }
 
+        function stopGestureWait() {
+          if (!awaitingGesture) return;
+          awaitingGesture = false;
+          GESTURE_EVENTS.forEach(function (type) {
+            document.removeEventListener(type, onFirstGesture);
+          });
+        }
+
+        function startPlayback() {
+          stopGestureWait();
+          if (playing) return;
+          var p = audio.play();
+          if (p && typeof p.catch === "function") {
+            p.catch(function () {
+              setState(false);
+            });
+          }
+          fadeVolume(MAX_VOL, 3500);
+          setState(true);
+        }
+
+        function stopPlayback() {
+          fadeVolume(0, 400, function () {
+            audio.pause();
+          });
+          setState(false);
+        }
+
+        function onFirstGesture(event) {
+          /* A first tap on the toggle itself is left to the button's own
+             click handler, so it starts playback exactly once. */
+          if (event && event.target && btn.contains(event.target)) return;
+          startPlayback();
+        }
+
+        function startGestureWait() {
+          awaitingGesture = true;
+          GESTURE_EVENTS.forEach(function (type) {
+            document.addEventListener(type, onFirstGesture, { once: true });
+          });
+        }
+
         btn.addEventListener("click", function () {
           if (!playing) {
-            var p = audio.play();
-            if (p && typeof p.catch === "function") {
-              p.catch(function () {
-                setState(false);
-              });
-            }
-            fadeVolume(MAX_VOL, 3500);
-            setState(true);
+            startPlayback();
           } else {
-            fadeVolume(0, 400, function () {
-              audio.pause();
-            });
-            setState(false);
+            stopPlayback();
           }
         });
+
+        /* Music starts with the page: try to play immediately and fade
+           in from silence. If the browser blocks autoplay with sound,
+           start instead on the visitor's first interaction anywhere. */
+        var attempt = audio.play();
+        if (attempt && typeof attempt.then === "function") {
+          attempt
+            .then(function () {
+              fadeVolume(MAX_VOL, 3500);
+              setState(true);
+            })
+            .catch(function () {
+              startGestureWait();
+            });
+        } else {
+          fadeVolume(MAX_VOL, 3500);
+          setState(true);
+        }
       })();
     </script>
   </body>
